@@ -1,0 +1,160 @@
+<!doctype html>
+<!--
+  Family Budget - H1 spike (docs/plans/sprint-5/S1-drive-file-picker-spike.md, D2). Debug only; not a product page.
+  Input comes ONLY from the URL fragment (never sent to the host):
+    #token=<access token>&key=<API key>&appId=<Cloud project number>&folder=<folder id>&return=<app link>
+  The fragment is removed from the address bar and history before anything else runs. Nothing is logged or stored.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Family Budget - Drive access test</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 24px 16px;
+        font-family: system-ui, sans-serif;
+        font-size: 18px;
+        line-height: 1.5;
+        color: #1b1c1b;
+        background: #f7f8f7;
+      }
+      #back {
+        display: none;
+        margin-top: 24px;
+        padding: 16px;
+        min-height: 48px;
+        box-sizing: border-box;
+        text-align: center;
+        border-radius: 24px;
+        color: #ffffff;
+        background: #0f766e;
+        text-decoration: none;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <p id="status"></p>
+    <a id="back" href="#"></a>
+    <script>
+      // Runs first: capture the fragment, then drop it from the address bar and the history entry.
+      const fragment = location.hash.slice(1);
+      history.replaceState(null, '', location.pathname);
+
+      (function () {
+        'use strict';
+        const params = new URLSearchParams(fragment);
+        const input = {
+          token: params.get('token') || '',
+          key: params.get('key') || '',
+          appId: params.get('appId') || '',
+          folder: params.get('folder') || '',
+          returnUrl: params.get('return') || '',
+        };
+        // The app's own scheme only; the `.dev` package scheme is for S1d's one-pick redirect, never this page.
+        const RETURN_PREFIX = 'familybudget://';
+        const TEXT = {
+          en: {
+            loading: 'Opening Google Picker...',
+            invalid: 'Invalid link. Open this page from the app.',
+            failed: 'Google Picker could not be loaded.',
+            picked: 'Done. Go back to the app.',
+            cancelled: 'Cancelled. Go back to the app.',
+            back: 'Go back to the app',
+          },
+          pl: {
+            loading: 'Otwieranie Google Picker...',
+            invalid: 'Nieprawidłowy link. Otwórz tę stronę z aplikacji.',
+            failed: 'Nie udało się wczytać Google Picker.',
+            picked: 'Gotowe. Wróć do aplikacji.',
+            cancelled: 'Anulowano. Wróć do aplikacji.',
+            back: 'Wróć do aplikacji',
+          },
+        };
+        const lang = (navigator.language || '').toLowerCase().indexOf('pl') === 0 ? 'pl' : 'en';
+        const text = TEXT[lang];
+        document.documentElement.lang = lang;
+
+        function show(message) {
+          document.getElementById('status').textContent = message;
+        }
+
+        function isValidReturn(url) {
+          return url.indexOf(RETURN_PREFIX) === 0;
+        }
+
+        function returnLink(picked, count, match) {
+          const query = new URLSearchParams({
+            picked: picked ? '1' : '0',
+            count: String(count),
+            match: match ? '1' : '0',
+          });
+          const separator = input.returnUrl.indexOf('?') === -1 ? '?' : '&';
+          return input.returnUrl + separator + query.toString();
+        }
+
+        function goBack(link, message) {
+          show(message);
+          const back = document.getElementById('back');
+          back.href = link;
+          back.textContent = text.back;
+          back.style.display = 'block';
+          // Chrome may block a scheme navigation without a gesture; the link above stays as the fallback.
+          location.replace(link);
+        }
+
+        function onPicked(data) {
+          const action = data[google.picker.Response.ACTION];
+          if (action === google.picker.Action.PICKED) {
+            const docs = data[google.picker.Response.DOCUMENTS] || [];
+            const match = docs.some(function (doc) {
+              return doc[google.picker.Document.ID] === input.folder;
+            });
+            goBack(returnLink(true, docs.length, match), text.picked);
+          } else if (action === google.picker.Action.CANCEL) {
+            goBack(returnLink(false, 0, false), text.cancelled);
+          }
+        }
+
+        function openPicker() {
+          const view = new google.picker.DocsView(google.picker.ViewId.DOCS)
+            .setIncludeFolders(true)
+            .setSelectFolderEnabled(true)
+            .setMimeTypes('application/vnd.google-apps.folder')
+            .setFileIds(input.folder);
+          new google.picker.PickerBuilder()
+            .addView(view)
+            .setOAuthToken(input.token)
+            .setDeveloperKey(input.key)
+            .setAppId(input.appId)
+            .setCallback(onPicked)
+            .build()
+            .setVisible(true);
+        }
+
+        function start() {
+          const complete = input.token && input.key && input.appId && input.folder;
+          if (!complete || !isValidReturn(input.returnUrl)) {
+            show(text.invalid);
+            return;
+          }
+          show(text.loading);
+          const script = document.createElement('script');
+          script.src = 'https://apis.google.com/js/api.js';
+          script.onerror = function () {
+            show(text.failed);
+          };
+          script.onload = function () {
+            gapi.load('picker', { callback: openPicker, onerror: () => show(text.failed) });
+          };
+          document.head.appendChild(script);
+        }
+
+        start();
+      })();
+    </script>
+  </body>
+</html>
